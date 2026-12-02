@@ -486,10 +486,10 @@ pub fn add(cfg: &Config, args: &AddArgs, repository: &str) -> Result<()> {
         full_name.clone().bold(),
         tilde(&dest).cyan()
     );
-    job.run_interactive()?;
-    eprintln!("{} {}", "✓ Cloned".green(), tilde(&dest));
+    let path = job.run_interactive()?;
+    eprintln!("{} {}", "✓ Cloned".green(), tilde(&path));
     if !args.no_cd {
-        crate::shell::request_cd(&dest)?;
+        crate::shell::request_cd(&path)?;
     }
     Ok(())
 }

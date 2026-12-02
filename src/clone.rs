@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{Config, Protocol};
+use crate::config::{Config, Protocol, tilde};
 use crate::model::{Category, Provider, RemoteRepo};
 
 pub fn destination(cfg: &Config, category: Category, owner: &str, name: &str) -> PathBuf {
@@ -59,9 +59,17 @@ impl CloneJob {
         }
     }
 
+    fn staging(&self) -> PathBuf {
+        self.dest.join(".proj-clone")
+    }
+
     pub fn check(&self) -> Result<()> {
-        if self.dest.exists() {
-            bail!("{} already exists", crate::config::tilde(&self.dest));
+        if self.dest.is_file() || crate::discovery::is_git_dir(&self.dest) {
+            bail!("{} already exists", tilde(&self.dest));
+        }
+        let staging = self.staging();
+        if staging.exists() {
+            bail!("{} already exists", tilde(&staging));
         }
         Ok(())
     }
@@ -69,27 +77,45 @@ impl CloneJob {
     fn prepare(&self) -> Result<Vec<PathBuf>> {
         self.check()?;
         let mut created = Vec::new();
-        let mut dir = self.dest.parent();
+        let mut dir = Some(self.dest.as_path());
         while let Some(d) = dir.filter(|d| !d.exists()) {
             created.push(d.to_path_buf());
             dir = d.parent();
         }
-        if let Some(parent) = self.dest.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("cannot create {}", parent.display()))?;
-        }
+        std::fs::create_dir_all(&self.dest)
+            .with_context(|| format!("cannot create {}", self.dest.display()))?;
         Ok(created)
     }
 
+    /// Moves the finished clone to `<dest>/<checked-out branch>`, leaving room for sibling worktrees.
+    fn finish(&self, created: &[PathBuf]) -> Result<PathBuf> {
+        let staging = self.staging();
+        let branch = crate::discovery::inspect_git(staging.clone())
+            .branch
+            .unwrap_or_else(|| "main".into())
+            .replace('/', "-");
+        let target = self.dest.join(branch);
+        if target.exists() {
+            self.cleanup(created);
+            bail!("{} already exists", tilde(&target));
+        }
+        if let Err(e) = std::fs::rename(&staging, &target) {
+            self.cleanup(created);
+            return Err(e).with_context(|| format!("cannot move clone to {}", tilde(&target)));
+        }
+        Ok(target)
+    }
+
     fn cleanup(&self, created: &[PathBuf]) {
-        let _ = std::fs::remove_dir_all(&self.dest);
+        let _ = std::fs::remove_dir_all(self.staging());
         for dir in created {
             let _ = std::fs::remove_dir(dir);
         }
     }
 
     fn command(&self, progress: bool) -> Command {
-        let dest = self.dest.as_os_str();
+        let staging = self.staging();
+        let dest = staging.as_os_str();
         let mut cmd;
         match &self.source {
             Source::Provider {
@@ -134,7 +160,7 @@ impl CloneJob {
         cmd
     }
 
-    pub fn run_interactive(&self) -> Result<()> {
+    pub fn run_interactive(&self) -> Result<PathBuf> {
         let created = self.prepare()?;
         let mut cmd = self.command(false);
         // SAFETY: only async-signal-safe `signal` calls.
@@ -151,7 +177,7 @@ impl CloneJob {
         }
         let status = status.with_context(|| format!("cannot run {:?}", cmd.get_program()))?;
         if status.success() {
-            return Ok(());
+            return self.finish(&created);
         }
         self.cleanup(&created);
         if status.signal() == Some(libc::SIGINT) || status.code() == Some(130) {
@@ -164,7 +190,7 @@ impl CloneJob {
         &self,
         control: &Arc<CloneControl>,
         mut on_progress: impl FnMut(&str),
-    ) -> Result<()> {
+    ) -> Result<PathBuf> {
         let created = self.prepare()?;
         let mut cmd = self.command(true);
         cmd.env("GIT_TERMINAL_PROMPT", "0")
@@ -219,7 +245,7 @@ impl CloneJob {
         let status = child.wait()?;
         control.pgid.store(0, Ordering::SeqCst);
         if status.success() && !control.is_cancelled() {
-            return Ok(());
+            return self.finish(&created);
         }
         self.cleanup(&created);
         if control.is_cancelled() {
@@ -304,5 +330,42 @@ mod tests {
             destination(&cfg, Category::Companies, "group/sub", "svc"),
             Path::new("/p/companies/group/sub/svc")
         );
+    }
+
+    #[test]
+    fn clones_into_default_branch_dir() {
+        let tmp = std::env::temp_dir().join(format!("proj-clone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let origin = tmp.join("origin");
+        std::fs::create_dir_all(&origin).unwrap();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(&origin)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "trunk"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+
+        let project = tmp.join("personal/app");
+        let job = CloneJob::for_url(origin.to_str().unwrap(), project.clone());
+        let control = Arc::new(CloneControl::default());
+        let path = job.run_captured(&control, |_| {}).unwrap();
+        let again = job.run_captured(&control, |_| {}).unwrap_err().to_string();
+        let leftovers: Vec<_> = std::fs::read_dir(&project)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        std::fs::remove_dir_all(&tmp).unwrap();
+
+        assert_eq!(path, project.join("trunk"));
+        assert!(again.contains("already exists"), "{again}");
+        assert_eq!(leftovers, ["trunk"]);
     }
 }

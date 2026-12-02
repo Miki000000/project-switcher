@@ -8,9 +8,12 @@ Find, clone and jump between Git repositories from the terminal.
 ~/projects/
 ├── personal/            # repositories owned by users
 │   └── portfolio/
+│       ├── main/        # the clone, on the default branch
+│       └── feature-x/   # worktrees sit next to it: git worktree add ../feature-x
 └── companies/           # repositories owned by organizations / groups
     └── acme/
         └── backend/
+            └── main/
 ```
 
 ## Install
@@ -90,7 +93,7 @@ Cancelling a clone (in the picker or with Ctrl+C during `proj add`) stops git an
 - **Remote discovery** runs in the background through `gh api` / `glab api`, using whatever accounts and hosts those tools are logged into. Results are cached in `$XDG_CACHE_HOME/proj/remotes.json`, so remote repositories show up instantly and while offline (the status line says when data is cached).
 - **Unification** matches clones to provider repositories by remote URL (SSH and HTTPS, any remote, SSH host aliases included), so each repository appears once, wherever it lives on disk.
 - **Classification**: GitHub `User` / GitLab `user` namespaces go to `personal/<repo>`; GitHub `Organization` / GitLab `group` namespaces go to `companies/<org>/<repo>` (subgroups become subdirectories). Local repositories without a known owner use their location, defaulting to Personal. When the owner type cannot be determined, `proj` asks.
-- **Cloning** uses `gh repo clone` / `glab repo clone` (or `git clone` for other hosts), so existing credentials are used. Existing directories are never overwritten, and a repository that is already cloned anywhere is opened instead of cloned again.
+- **Cloning** uses `gh repo clone` / `glab repo clone` (or `git clone` for other hosts), so existing credentials are used. The repository directory is only a container: the clone goes into a subdirectory named after the default branch (`<repo>/main`), so worktrees for other branches live beside it (`git worktree add ../<branch>`) instead of piling up as `<repo>-<branch>` siblings. Existing directories are never overwritten, and a repository that is already cloned anywhere is opened instead of cloned again.
 
 ## Configuration
 
@@ -99,7 +102,7 @@ Cancelling a clone (in the picker or with Ctrl+C during `proj add`) stops git an
 ```toml
 root = "~/projects"
 extra_dirs = []
-scan_depth = 4
+scan_depth = 5
 ignore = ["node_modules", "target", "vendor", "dist", "build", ".direnv"]
 
 [layout]

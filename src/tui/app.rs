@@ -855,7 +855,7 @@ impl App {
                 let _ = progress_tx.send(Msg::CloneProgress(line.to_string()));
             });
             let end = match result {
-                Ok(()) => CloneEnd::Done(dest),
+                Ok(path) => CloneEnd::Done(path),
                 Err(e) if e.is::<Cancelled>() => CloneEnd::Cancelled,
                 Err(e) => CloneEnd::Failed(e.to_string()),
             };

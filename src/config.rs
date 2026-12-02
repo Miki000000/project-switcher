@@ -17,7 +17,7 @@ root = "~/projects"
 extra_dirs = []
 
 # How many directory levels below each scanned directory are searched for repositories.
-scan_depth = 4
+scan_depth = 5
 
 # Directory names skipped while scanning.
 ignore = ["node_modules", "target", "vendor", "dist", "build", ".direnv"]
@@ -121,7 +121,7 @@ impl Default for Config {
         Self {
             root: "~/projects".into(),
             extra_dirs: Vec::new(),
-            scan_depth: 4,
+            scan_depth: 5,
             ignore: [
                 "node_modules",
                 "target",
